@@ -21,11 +21,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -80,6 +82,11 @@ public final class PathingBehavior {
     private int breakingTicks;
     private int placeCooldown;
     private BlockPos pendingSupport;
+    private PlacementLook placementLook;
+    private BlockHitResult aimedSupport;
+
+    private record PlacementLook(LocalPlayer player, float yaw, float pitch) {
+    }
 
     private volatile boolean manual;
     private volatile float manualYaw;
@@ -111,6 +118,7 @@ public final class PathingBehavior {
         goalMayExcavate = mayExcavate;
         excavation = false;
         stopBreaking();
+        restorePlacementLook();
         this.goal = g;
         this.active = true;
         this.failed = false;
@@ -139,7 +147,7 @@ public final class PathingBehavior {
         stopBreaking();
         pendingSupport = null;
         placeCooldown = 0;
-        input.release();
+        releaseInput();
     }
 
     public BlockPos breakingTarget() {
@@ -193,6 +201,7 @@ public final class PathingBehavior {
     }
 
     public void recoverPosition() {
+        restorePlacementLook();
         stopBreaking();
         if (active) {
             path = null;
@@ -208,6 +217,7 @@ public final class PathingBehavior {
     }
 
     public void releaseInput() {
+        restorePlacementLook();
         input.release();
     }
 
@@ -289,7 +299,7 @@ public final class PathingBehavior {
         path = null;
         cancelSearch();
         stopBreaking();
-        input.release();
+        releaseInput();
         if (settings.notifyChat) {
             notify("goal reached (" + (goal == null ? "?" : goal.describe()) + ")", ChatFormatting.GREEN);
         }
@@ -478,6 +488,9 @@ public final class PathingBehavior {
 
     /** Heading for the local player model, or NaN when vanilla owns the pose. */
     public float visualYaw(LocalPlayer player) {
+        if (placementLook != null && placementLook.player() == player) {
+            return player.getYRot();
+        }
         if (manual) {
             return manualYaw;
         }
@@ -514,6 +527,7 @@ public final class PathingBehavior {
             return;
         }
         if (p == null || mc.level == null || !active || path == null) {
+            restorePlacementLook();
             if (active && path == null) {
                 input.override = true;
                 input.clear();
@@ -531,6 +545,7 @@ public final class PathingBehavior {
             }
         }
         if (cursor >= path.size()) {
+            restorePlacementLook();
             path = null;
             input.override = true;
             input.clear();
@@ -567,7 +582,12 @@ public final class PathingBehavior {
             return;
         }
 
-        if (isPillarStep(cursor) && needsSupport(nx, ny, nz)) {
+        boolean missingSupport = requiresSupport(nx, ny, nz);
+        if (!missingSupport || !settings.allowPlace) {
+            restorePlacementLook();
+        }
+
+        if (isPillarStep(cursor) && missingSupport) {
             if (settings.allowPlace && findBlockItem(p) >= 0) {
                 if (horiz > 0.18) {
                     input.forward = true;
@@ -577,9 +597,7 @@ public final class PathingBehavior {
                 BlockPos support = new BlockPos(nx, ny - 1, nz);
                 if (!support.equals(pendingSupport)) {
                     input.jump = p.onGround() && mc.level.noCollision(p, p.getBoundingBox().expandTowards(0, 1.0, 0));
-                    if (p.getY() >= ny + 0.02) {
-                        tryPlace(p, support);
-                    }
+                    aimAndPlace(p, support, p.getY() >= ny + 0.02);
                 }
             }
             input.refresh();
@@ -607,17 +625,18 @@ public final class PathingBehavior {
             }
         }
 
-        if (horiz <= 1.8 && requiresSupport(nx, ny, nz) && (settings.safeFall || settings.allowPlace)) {
-            BlockPos support = new BlockPos(nx, ny - 1, nz);
-            if (settings.allowPlace && findBlockItem(p) >= 0 && !support.equals(pendingSupport)) {
-                if (!tryPlace(p, support) && canSneakToBridgeFace(p, support)) {
+        if (horiz <= 1.8 && missingSupport && (settings.safeFall || settings.allowPlace)) {
+            BlockPos support = next.below();
+            if (settings.allowPlace && findBlockItem(p) >= 0) {
+                input.shift = true;
+                input.refresh();
+                if (!support.equals(pendingSupport) && !aimAndPlace(p, support, p.isCrouching())
+                        && canSneakToBridgeFace(p, support)) {
+                    lookForPlacement(p, yaw + 180.0F, 76.0F);
                     input.forward = true;
-                    input.shift = true;
                     input.refreshHeading(yaw, p.getYRot());
-                    return;
                 }
             }
-            input.refresh();
             return;
         }
         input.forward = true;
@@ -804,27 +823,55 @@ public final class PathingBehavior {
                 && BlockBreaking.supportsPlayer(player, anchor);
     }
 
-    private boolean tryPlace(LocalPlayer p, BlockPos target) {
-        if (mc.gameMode == null || mc.level == null || placeCooldown > 0) {
+    /** Returns true while a usable face is in sight, including the tick spent aiming at it. */
+    private boolean aimAndPlace(LocalPlayer player, BlockPos target, boolean ready) {
+        BlockHitResult face = Placement.supportFace(mc.level, player, target);
+        if (face == null) {
+            aimedSupport = null;
             return false;
         }
-        int slot = findBlockItem(p);
-        if (slot < 0) {
-            return false;
+        HitResult crosshair = player.pick(player.blockInteractionRange(), 1.0F, false);
+        if (aimedSupport != null && aimedSupport.getBlockPos().equals(face.getBlockPos())
+                && aimedSupport.getDirection() == face.getDirection()
+                && crosshair instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK
+                && hit.getBlockPos().equals(face.getBlockPos()) && hit.getDirection() == face.getDirection()) {
+            if (ready && placeCooldown == 0 && mc.gameMode != null) {
+                int slot = findBlockItem(player);
+                if (slot >= 0) {
+                    player.getInventory().setSelectedSlot(slot);
+                    var result = mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, hit);
+                    placeCooldown = 4;
+                    if (result.consumesAction()) {
+                        pendingSupport = target;
+                        player.swing(InteractionHand.MAIN_HAND, player.getMainHandItem().getAttackAnimation(), false);
+                    }
+                }
+            }
+        } else {
+            Vec3 delta = face.getLocation().subtract(player.getEyePosition());
+            float yaw = delta.horizontalDistanceSqr() < 1.0e-6 ? player.getYRot() : heading(delta.x, delta.z);
+            float pitch = (float) -Math.toDegrees(Math.atan2(delta.y, delta.horizontalDistance()));
+            lookForPlacement(player, yaw, pitch);
         }
-        BlockHitResult hit = Placement.supportFace(mc.level, p, target);
-        if (hit == null) {
-            return false;
+        aimedSupport = face;
+        return true;
+    }
+
+    private void lookForPlacement(LocalPlayer player, float yaw, float pitch) {
+        if (placementLook == null || placementLook.player() != player) {
+            placementLook = new PlacementLook(player, player.getYRot(), player.getXRot());
         }
-        p.getInventory().setSelectedSlot(slot);
-        var result = mc.gameMode.useItemOn(p, InteractionHand.MAIN_HAND, hit);
-        placeCooldown = 4;
-        if (result.consumesAction()) {
-            pendingSupport = target;
-            p.swing(InteractionHand.MAIN_HAND, p.getMainHandItem().getAttackAnimation(), false);
-            return true;
+        player.setYRot(player.getYRot() + Mth.wrapDegrees(yaw - player.getYRot()));
+        player.setXRot(pitch);
+    }
+
+    private void restorePlacementLook() {
+        if (placementLook != null && mc.player == placementLook.player()) {
+            mc.player.setYRot(placementLook.yaw());
+            mc.player.setXRot(placementLook.pitch());
         }
-        return false;
+        placementLook = null;
+        aimedSupport = null;
     }
     private int findBlockItem(LocalPlayer p) {
         int current = p.getInventory().getSelectedSlot();
