@@ -56,6 +56,7 @@ public final class CoreCheck {
     }
 
     public static void main(String[] args) {
+        movementKeys();
         flat();
         wall();
         lowCeiling();
@@ -67,6 +68,19 @@ public final class CoreCheck {
         bridge();
         pillar();
         System.out.println("ALL CORE CHECKS PASSED");
+    }
+
+    private static void movementKeys() {
+        MovementKeys[] sectors = MovementKeys.values();
+        for (int i = 0; i < sectors.length; i++) {
+            check(MovementKeys.toward(30 + i * 45, 30) == sectors[i], "movement sector " + i);
+        }
+        check(MovementKeys.toward(-179, 179) == MovementKeys.FORWARD, "movement: wrap east");
+        check(MovementKeys.toward(179, -179) == MovementKeys.FORWARD, "movement: wrap west");
+        check(MovementKeys.toward(0, 90) == MovementKeys.LEFT, "movement: turn camera right, strafe left");
+        check(MovementKeys.toward(180, 0) == MovementKeys.BACK, "movement: walk backward with camera unchanged");
+        check(MovementKeys.toward(22, 0) == MovementKeys.FORWARD
+                && MovementKeys.toward(23, 0) == MovementKeys.FORWARD_RIGHT, "movement: nearest keyboard heading");
     }
 
     private static void flat() {

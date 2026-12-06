@@ -5,7 +5,7 @@
 ## Установка
 
 1. Установи NeoForge для Minecraft 26.3. Сборка проверялась на NeoForge **26.3.0.119** с **Java 25**.
-2. Скачай `novapath-0.1.0.jar` из [Releases](https://github.com/wexter5/NovaPath/releases) и положи его в папку `mods` клиентского профиля.
+2. Скачай `novapath-0.1.1.jar` из [Releases](https://github.com/wexter5/NovaPath/releases) и положи его в папку `mods` клиентского профиля.
 3. Открой мир и введи `#help`.
 
 ## Команды

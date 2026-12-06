@@ -1,5 +1,6 @@
 package dev.novapath.pathing;
 
+import dev.novapath.core.MovementKeys;
 import net.minecraft.client.Options;
 import net.minecraft.client.player.KeyboardInput;
 import net.minecraft.world.entity.player.Input;
@@ -33,24 +34,26 @@ public final class NovaInput extends KeyboardInput {
         }
     }
 
-    /** Recomputes key presses and the move vector from the desired flags. */
     public void refresh() {
-        keyPresses = new Input(forward, backward, left, right, jump, shift, sprint);
-        float fi = (forward ? 1.0F : 0.0F) - (backward ? 1.0F : 0.0F);
-        float li = (left ? 1.0F : 0.0F) - (right ? 1.0F : 0.0F);
-        float len = (float) Math.sqrt(fi * fi + li * li);
-        moveVector = len < 1.0E-6F ? Vec2.ZERO : new Vec2(li / len, fi / len);
+        applyKeys(forward, backward, left, right, sprint);
     }
 
-    /** Converts a world heading into movement relative to the unchanged camera. */
+    /** Resolves the route heading to the closest keyboard direction relative to the camera. */
     public void refreshHeading(float heading, float cameraYaw) {
-        refresh();
-        double angle = Math.toRadians(heading - cameraYaw);
-        if (forward) {
-            moveVector = new Vec2((float) -Math.sin(angle), (float) Math.cos(angle));
+        if (!forward) {
+            refresh();
+            return;
         }
+        MovementKeys keys = MovementKeys.toward(heading, cameraYaw);
+        applyKeys(keys.forward, keys.backward, keys.left, keys.right, sprint && keys.forward && !shift);
     }
 
+    private void applyKeys(boolean forward, boolean backward, boolean left, boolean right, boolean sprint) {
+        keyPresses = new Input(forward, backward, left, right, jump, shift, sprint);
+        float forwardImpulse = (forward ? 1.0F : 0.0F) - (backward ? 1.0F : 0.0F);
+        float leftImpulse = (left ? 1.0F : 0.0F) - (right ? 1.0F : 0.0F);
+        moveVector = new Vec2(leftImpulse, forwardImpulse).normalized();
+    }
     public void clear() {
         forward = false;
         backward = false;
