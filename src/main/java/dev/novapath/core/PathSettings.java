@@ -1,0 +1,100 @@
+package dev.novapath.core;
+
+/** Tunables for one search. Copy before mutating shared instances. */
+public final class PathSettings {
+    public boolean allowBreak = true;
+    public boolean allowPlace = true;
+    public boolean allowSprint = true;
+    public boolean allowParkour = true;
+    public boolean allowParkourPlace = true;
+    public boolean allowDiagonal = true;
+    public boolean allowWater = true;
+    public boolean allowSubmerged = true;
+    public boolean allowLava = false;
+    public boolean allowClimb = true;
+    public boolean allowBoat = true;
+    public boolean allowElytra = true;
+    public boolean allowGeyser = true;
+    public boolean allowBounce = true;
+    public boolean avoidHazards = true;
+    public boolean avoidSensors = true;
+    public boolean avoidNoxious = true;
+    public boolean safeFall = true;
+
+    public int maxFall = 4;
+    public double maxFallDamage = 3.5;
+    public int maxNodes = 1_500_000;
+    public long timeoutMs = 2500;
+
+    public double walkCost = 1.0;
+    public double diagonalCost = 1.41421356237;
+    public double sprintMultiplier = 0.72;
+    public double stepUpCost = 0.7;
+    public double fallCost = 0.6;
+    public double fallDamagePenalty = 6.0;
+    public double waterCost = 1.8;
+    public double submergedCost = 4.0;
+    public double swimUpCost = 1.1;
+    public double climbCost = 0.8;
+    public double breakPenalty = 5.0;
+    public double hardnessMultiplier = 2.0;
+    public double placePenalty = 9.0;
+    public double parkourBase = 2.2;
+    public double parkourPerBlock = 0.9;
+    public double hazardPenalty = 40.0;
+    public double sensorPenalty = 5.0;
+    public double noxiousPenalty = 7.0;
+    public double geyserCost = 1.5;
+    public double bounceBonus = -0.5;
+    public double cushionBonus = -1.0;
+    public double unknownPenalty = 12.0;
+
+    public PathSettings copy() {
+        PathSettings c = new PathSettings();
+        c.allowBreak = allowBreak;
+        c.allowPlace = allowPlace;
+        c.allowSprint = allowSprint;
+        c.allowParkour = allowParkour;
+        c.allowParkourPlace = allowParkourPlace;
+        c.allowDiagonal = allowDiagonal;
+        c.allowWater = allowWater;
+        c.allowSubmerged = allowSubmerged;
+        c.allowLava = allowLava;
+        c.allowClimb = allowClimb;
+        c.allowBoat = allowBoat;
+        c.allowElytra = allowElytra;
+        c.allowGeyser = allowGeyser;
+        c.allowBounce = allowBounce;
+        c.avoidHazards = avoidHazards;
+        c.avoidSensors = avoidSensors;
+        c.avoidNoxious = avoidNoxious;
+        c.safeFall = safeFall;
+        c.maxFall = maxFall;
+        c.maxFallDamage = maxFallDamage;
+        c.maxNodes = maxNodes;
+        c.timeoutMs = timeoutMs;
+        c.walkCost = walkCost;
+        c.diagonalCost = diagonalCost;
+        c.sprintMultiplier = sprintMultiplier;
+        c.stepUpCost = stepUpCost;
+        c.fallCost = fallCost;
+        c.fallDamagePenalty = fallDamagePenalty;
+        c.waterCost = waterCost;
+        c.submergedCost = submergedCost;
+        c.swimUpCost = swimUpCost;
+        c.climbCost = climbCost;
+        c.breakPenalty = breakPenalty;
+        c.hardnessMultiplier = hardnessMultiplier;
+        c.placePenalty = placePenalty;
+        c.parkourBase = parkourBase;
+        c.parkourPerBlock = parkourPerBlock;
+        c.hazardPenalty = hazardPenalty;
+        c.sensorPenalty = sensorPenalty;
+        c.noxiousPenalty = noxiousPenalty;
+        c.geyserCost = geyserCost;
+        c.bounceBonus = bounceBonus;
+        c.cushionBonus = cushionBonus;
+        c.unknownPenalty = unknownPenalty;
+        return c;
+    }
+}

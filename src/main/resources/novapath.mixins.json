@@ -1,0 +1,8 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.novapath.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["CommandSuggestionsMixin", "AvatarRendererMixin", "MinecraftAttackMixin"],
+  "injectors": {"defaultRequire": 1}
+}

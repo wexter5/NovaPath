@@ -1,0 +1,6 @@
+{
+  "key.category.novapath.main": "NovaPath",
+  "key.novapath.toggle": "Cancel NovaPath / toggle",
+  "modmenu.nameTranslation.novapath": "NovaPath",
+  "modmenu.descriptionTranslation.novapath": "A from-scratch Baritone-style pathfinder controlled with # chat commands."
+}

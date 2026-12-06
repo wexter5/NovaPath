@@ -1,0 +1,30 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "MIT"
+issueTrackerURL = "https://github.com/wexter5/NovaPath/issues"
+
+[[mods]]
+modId = "novapath"
+version = "0.1.0"
+displayName = "NovaPath"
+authors = "wexter5"
+description = '''
+Client-side pathfinding, mining and travel automation for Minecraft 26.3.
+'''
+
+[[dependencies.novapath]]
+modId = "neoforge"
+type = "required"
+versionRange = "[26.3.0.119,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.novapath]]
+modId = "minecraft"
+type = "required"
+versionRange = "[26.3]"
+ordering = "NONE"
+side = "BOTH"
+
+[[mixins]]
+config = "novapath.mixins.json"
