@@ -132,6 +132,8 @@ public final class CommandManager {
                 case "goto", "route" -> waypoints.keySet().stream();
                 case "goal" -> java.util.stream.Stream.of("clear", "~");
                 case "path" -> java.util.stream.Stream.of("status");
+                case "render" -> parts.length == 2 ? java.util.stream.Stream.of("path", "walls", "hud", "trail")
+                        : java.util.stream.Stream.of("on", "off");
                 case "elytra" -> parts.length == 2 ? java.util.stream.Stream.of("plan", "land")
                         : java.util.stream.Stream.empty();
                 case "cushion" -> java.util.stream.Stream.of("sit");
@@ -306,7 +308,7 @@ public final class CommandManager {
 
         reg("set", "#set <setting> <value>", this::set);
         reg("settings", "#settings [name] - list settings", this::settings);
-        reg("render", "#render <path|hud|trail> <on|off>", this::render);
+        reg("render", "#render <path|walls|hud|trail> <on|off>", this::render);
         reg("saveall", "save settings to disk", a -> rt.saveSettings());
         reg("reloadall", "reload settings from disk", a -> rt.reloadSettings());
 
@@ -521,7 +523,7 @@ public final class CommandManager {
     private void render(List<String> args) {
         if (args.isEmpty()) {
             rt.notify("render path=" + rt.settings().renderPath + " hud=" + rt.settings().renderHud
-                    + " trail=" + rt.settings().renderTrail);
+                    + " trail=" + rt.settings().renderTrail + " walls=" + rt.settings().renderPathThroughWalls);
             return;
         }
         String what = args.getFirst().toLowerCase(Locale.ROOT);
@@ -530,7 +532,8 @@ public final class CommandManager {
             case "path" -> rt.settings().set("renderPath", String.valueOf(on));
             case "hud" -> rt.settings().set("renderHud", String.valueOf(on));
             case "trail" -> rt.settings().set("renderTrail", String.valueOf(on));
-            default -> throw new CommandError("usage: #render <path|hud|trail> <on|off>");
+            case "walls" -> rt.settings().set("renderPathThroughWalls", String.valueOf(on));
+            default -> throw new CommandError("usage: #render <path|walls|hud|trail> <on|off>");
         }
         rt.saveSettingsQuietly();
         rt.notify("render " + what + " = " + on);

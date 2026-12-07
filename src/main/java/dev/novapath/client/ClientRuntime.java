@@ -191,6 +191,7 @@ public final class ClientRuntime {
         queue.clear();
         macros.cancelPlayback();
         commands.resetSession();
+        renderer.clearTrail();
         fluidEscape.reset();
         vitals = null;
         paused = false;

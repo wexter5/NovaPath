@@ -1,6 +1,8 @@
 import dev.novapath.core.*;
 import dev.novapath.core.goals.Goals;
 
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Standalone sanity check for the A* core (no Minecraft on the classpath). */
@@ -57,11 +59,15 @@ public final class CoreCheck {
 
     public static void main(String[] args) {
         movementKeys();
+        straightRun();
+        stuckStep();
         flat();
         wall();
         lowCeiling();
         miningDescent();
         fluidRoutes();
+        unevenShore();
+        cobwebRoutes();
         gap();
         geyser();
         airZero();
@@ -81,6 +87,43 @@ public final class CoreCheck {
         check(MovementKeys.toward(180, 0) == MovementKeys.BACK, "movement: walk backward with camera unchanged");
         check(MovementKeys.toward(22, 0) == MovementKeys.FORWARD
                 && MovementKeys.toward(23, 0) == MovementKeys.FORWARD_RIGHT, "movement: nearest keyboard heading");
+    }
+
+    private static void straightRun() {
+        Path path = new Path(new int[]{0, 1, 2, 3, 3, 3, 5},
+                new int[]{64, 64, 64, 64, 64, 65, 65}, new int[]{0, 0, 0, 0, 1, 2, 2},
+                new double[7], 0, 0, 0, true, null);
+        check(path.straightRunEnd(1, 3) == 3, "runway: stay on a straight segment");
+        check(path.straightRunEnd(1, 1) == 2, "runway: respect lookahead limit");
+        check(path.straightRunEnd(4, 3) == 4, "runway: don't look across an ascent");
+        check(path.straightRunEnd(6, 3) == 6, "runway: don't extend a jump");
+    }
+
+    private static void stuckStep() {
+        StepProgress progress = new StepProgress();
+        check(!progress.stalled(1.0, 4), "stuck: first observation");
+        check(!progress.stalled(0.9, 4), "stuck: credit actual progress");
+        for (int i = 0; i < 3; i++) {
+            check(!progress.stalled(i % 2 == 0 ? 1.0 : 0.9, 4), "stuck: give the step time");
+        }
+        check(progress.stalled(0.9, 4), "stuck: oscillating is not progress");
+        progress.recordJump();
+        check(!progress.outOfJumps(), "stuck: first jump can be retried");
+        progress.recordJump();
+        check(progress.outOfJumps(), "stuck: limit retries to two jumps");
+        progress.reset();
+        check(!progress.outOfJumps() && !progress.stalled(1.0, 4), "stuck: next node gets a fresh budget");
+
+        TestWorld world = new TestWorld();
+        long from = AStarPathFinder.key(0, 64, 0);
+        long to = AStarPathFinder.key(1, 64, 0);
+        var finder = new AStarPathFinder(new PathSettings(), Map.of(from, Set.of(to)));
+        PathResult detour = finder.find(world, Goals.block(2, 64, 0), 0, 64, 0, new AtomicBoolean());
+        check(detour.complete(), "stuck: detour reaches the goal");
+        check(AStarPathFinder.key(detour.path().x(1), detour.path().y(1), detour.path().z(1)) != to,
+                "stuck: don't reuse the failed step");
+        PathResult reverse = finder.find(world, Goals.block(0, 64, 0), 1, 64, 0, new AtomicBoolean());
+        check(reverse.complete() && reverse.path().size() == 2, "stuck: retreat is still possible");
     }
 
     private static void flat() {
@@ -189,6 +232,72 @@ public final class CoreCheck {
         w.put(1, 64, 1, lava);
         check(!new AStarPathFinder(s).find(w, submerged, 0, 64, 0, new AtomicBoolean()).complete(),
                 "excavation: don't break a wall that seals lava");
+    }
+
+    private static void unevenShore() {
+        TestWorld world = new TestWorld() {
+            @Override
+            public boolean isLoaded(int x, int z) {
+                return x >= 0 && x <= 2 && z == 0;
+            }
+        };
+        int water = BlockFlags.PASSABLE | BlockFlags.WATER | BlockFlags.LIQUID;
+        int stone = BlockFlags.SOLID | BlockFlags.STANDABLE | BlockFlags.UNBREAKABLE;
+        for (int x = 0; x <= 1; x++) {
+            world.put(x, 65, 0, water);
+        }
+        for (int y = 64; y <= 67; y++) {
+            world.put(2, y, 0, stone);
+        }
+        world.put(0, 64, 0, stone);
+        PathSettings options = new PathSettings();
+        options.allowBreak = false;
+        options.allowPlace = false;
+        Goal goal = Goals.block(2, 68, 0);
+        check(!new AStarPathFinder(options).find(world, goal, 0, 65, 0, new AtomicBoolean()).complete(),
+                "shore: don't invent a jump out of deep water");
+        options.allowPlace = true;
+        PathResult step = new AStarPathFinder(options).find(world, goal, 0, 65, 0, new AtomicBoolean());
+        check(step.complete(), "shore: build one step against the bank");
+        check(step.path().x(step.path().size() - 2) == 1 && step.path().y(step.path().size() - 2) == 67,
+                "shore: use intermediate height");
+    }
+
+    private static void cobwebRoutes() {
+        TestWorld world = new TestWorld() {
+            @Override
+            public boolean isLoaded(int x, int z) {
+                return x >= 0 && x <= 2 && z >= 0 && z <= 1;
+            }
+        };
+        int web = BlockFlags.PASSABLE | BlockFlags.SLOW | BlockFlags.COBWEB | BlockFlags.BREAKABLE;
+        world.put(1, 64, 0, web);
+        PathSettings options = new PathSettings();
+        options.allowBreak = false;
+        options.allowPlace = false;
+        options.allowParkour = false;
+        Goal goal = Goals.block(2, 64, 0);
+        PathResult detour = new AStarPathFinder(options).find(world, goal, 0, 64, 0, new AtomicBoolean());
+        check(detour.complete(), "cobweb: find a detour");
+        for (int i = 0; i < detour.path().size(); i++) {
+            check(detour.path().x(i) != 1 || detour.path().z(i) != 0, "cobweb: prefer the empty lane");
+        }
+
+        for (int x = 0; x <= 2; x++) {
+            for (int y = 64; y < 69; y++) {
+                world.put(x, y, 1, BlockFlags.SOLID | BlockFlags.STANDABLE | BlockFlags.UNBREAKABLE);
+            }
+        }
+        options.allowCobwebTraversal = false;
+        check(!new AStarPathFinder(options).find(world, goal, 0, 64, 0, new AtomicBoolean()).complete(),
+                "cobweb: clean route cannot cross the blocked lane");
+        options.allowBreak = true;
+        check(new AStarPathFinder(options).find(world, goal, 0, 64, 0, new AtomicBoolean()).complete(),
+                "cobweb: excavation can clear the web");
+        options.allowBreak = false;
+        options.allowCobwebTraversal = true;
+        check(new AStarPathFinder(options).find(world, goal, 0, 64, 0, new AtomicBoolean()).complete(),
+                "cobweb: slow crossing remains a fallback");
     }
 
     private static void gap() {

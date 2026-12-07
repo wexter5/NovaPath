@@ -14,7 +14,7 @@ import org.slf4j.Logger;
 public final class NovaPath {
     public static final String MOD_ID = "novapath";
     public static final String NAME = "NovaPath";
-    public static final String VERSION = "0.1.1-hotfix";
+    public static final String VERSION = "0.1.2";
     public static final Logger LOG = LogUtils.getLogger();
 
     public NovaPath(IEventBus modBus, ModContainer container) {

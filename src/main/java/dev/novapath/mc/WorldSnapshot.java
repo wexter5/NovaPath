@@ -20,6 +20,7 @@ public final class WorldSnapshot implements WorldView {
     private final int[] ids;
     private final float[] hardness;
     private final boolean[] loaded;
+    private boolean containsCobweb;
 
     public WorldSnapshot(int originX, int originZ, int radius, int minY, int maxY) {
         this.originX = originX;
@@ -35,6 +36,10 @@ public final class WorldSnapshot implements WorldView {
         this.ids = new int[cells];
         this.hardness = new float[cells];
         this.loaded = new boolean[sizeX * sizeZ];
+    }
+
+    public boolean containsCobweb() {
+        return containsCobweb;
     }
 
     public int originX() {
@@ -81,6 +86,7 @@ public final class WorldSnapshot implements WorldView {
         }
         int c = cell(x, y, z);
         flags[c] = flag;
+        containsCobweb |= BlockFlags.has(flag, BlockFlags.COBWEB);
         ids[c] = id;
         hardness[c] = hard;
     }

@@ -68,6 +68,24 @@ public final class Path {
         return z[i];
     }
 
+    /** Last node on the same level and heading, up to maxSteps beyond index. */
+    public int straightRunEnd(int index, int maxSteps) {
+        if (index <= 0 || index >= size() || y[index - 1] != y[index]) {
+            return index;
+        }
+        int dx = x[index] - x[index - 1];
+        int dz = z[index] - z[index - 1];
+        if ((dx == 0 && dz == 0) || Math.abs(dx) > 1 || Math.abs(dz) > 1) {
+            return index;
+        }
+        int end = index;
+        while (end - index < maxSteps && end + 1 < size() && y[end + 1] == y[index]
+                && x[end + 1] - x[end] == dx && z[end + 1] - z[end] == dz) {
+            end++;
+        }
+        return end;
+    }
+
     public double cost(int i) {
         return cost[i];
     }

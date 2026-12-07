@@ -154,8 +154,13 @@ public final class WorldScanner {
             }
         }
 
-        public List<Found> results() {
-            return sort(new ArrayList<>(found));
+        public List<Found> drainResults() {
+            if (found.isEmpty()) {
+                return List.of();
+            }
+            List<Found> hits = sort(new ArrayList<>(found));
+            found.clear();
+            return hits;
         }
     }
 

@@ -146,6 +146,7 @@ public final class Settings {
     public int verticalDown = 40;
     public int verticalUp = 56;
     public boolean renderPath = true;
+    public boolean renderPathThroughWalls = true;
     public boolean renderHud = true;
     public boolean renderTrail = true;
     public int trailEveryTicks = 3;
@@ -215,8 +216,9 @@ public final class Settings {
         regInt("verticalDown", () -> verticalDown, v -> verticalDown = v, 8, 128, "snapshot depth below player");
         regInt("verticalUp", () -> verticalUp, v -> verticalUp = v, 8, 160, "snapshot height above player");
         regBool("renderPath", () -> renderPath, v -> renderPath = v, "draw the current path");
+        regBool("renderPathThroughWalls", () -> renderPathThroughWalls, v -> renderPathThroughWalls = v, "show the route through blocks");
         regBool("renderHud", () -> renderHud, v -> renderHud = v, "draw the NovaPath HUD");
-        regBool("renderTrail", () -> renderTrail, v -> renderTrail = v, "particle breadcrumb trail");
+        regBool("renderTrail", () -> renderTrail, v -> renderTrail = v, "draw the recently travelled route");
         regInt("trailEveryTicks", () -> trailEveryTicks, v -> trailEveryTicks = v, 1, 40, "trail spawn interval");
         regBool("notifyChat", () -> notifyChat, v -> notifyChat = v, "print status messages in chat");
         regBool("debug", () -> debug, v -> debug = v, "verbose debug logging");

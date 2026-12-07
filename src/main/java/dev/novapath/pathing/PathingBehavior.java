@@ -5,6 +5,8 @@ import dev.novapath.core.BlockFlags;
 import dev.novapath.core.Goal;
 import dev.novapath.core.Path;
 import dev.novapath.core.PathResult;
+import dev.novapath.core.MovementKeys;
+import dev.novapath.core.StepProgress;
 import dev.novapath.mc.SnapshotBuilder;
 import dev.novapath.mc.WorldSnapshot;
 import dev.novapath.settings.Settings;
@@ -25,17 +27,23 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Client-side executor: turns a goal into a live path, steers the player along
@@ -68,13 +76,10 @@ public final class PathingBehavior {
     private int cooldown;
 
     private int ticks;
-    private int stuckTicks;
+    private final StepProgress stepProgress = new StepProgress();
+    private final Map<Long, Set<Long>> blockedSteps = new HashMap<>();
+    private int rejectedSteps;
     private int stuckReplans;
-    private double lastX;
-    private double lastY;
-    private double lastZ;
-    private boolean trackPosition;
-
     private BlockPos breaking;
     private boolean breakingStarted;
     private boolean excavation;
@@ -127,9 +132,10 @@ public final class PathingBehavior {
         this.path = null;
         this.cursor = 0;
         this.calculating = false;
-        this.stuckTicks = 0;
-        this.stuckReplans = 0;
-        this.trackPosition = false;
+        stuckReplans = 0;
+        rejectedSteps = 0;
+        blockedSteps.clear();
+        stepProgress.reset();
         this.cooldown = 0;
         cancelSearch();
         requestPath();
@@ -143,6 +149,7 @@ public final class PathingBehavior {
         path = null;
         cursor = 0;
         goal = null;
+        blockedSteps.clear();
         cancelSearch();
         stopBreaking();
         pendingSupport = null;
@@ -180,6 +187,37 @@ public final class PathingBehavior {
         return goal;
     }
 
+    public int currentPathIndex() {
+        return cursor;
+    }
+
+    public void previewActions(int index, Consumer<BlockPos> breakBlock, Consumer<BlockPos> placeBlock) {
+        if (path == null || mc.level == null || index < Math.max(1, cursor) || index >= path.size()) {
+            return;
+        }
+        int x = path.x(index);
+        int y = path.y(index);
+        int z = path.z(index);
+        if (!mc.level.hasChunkAt(new BlockPos(x, y, z))) {
+            return;
+        }
+        if (settings.allowPlace && requiresSupport(x, y, z)) {
+            BlockPos support = new BlockPos(x, y - 1, z);
+            if (mc.level.getBlockState(support).canBeReplaced() && mc.level.getFluidState(support).isEmpty()) {
+                placeBlock.accept(support);
+            }
+        }
+        if (excavation && settings.allowBreak) {
+            int top = isDescendingStep(index) ? y + 2 : y + 1;
+            for (int height = y; height <= top; height++) {
+                BlockPos obstacle = new BlockPos(x, height, z);
+                if (blocking(obstacle) && FluidSafety.canBreak(mc.level, obstacle)) {
+                    breakBlock.accept(obstacle);
+                }
+            }
+        }
+    }
+
     public Path currentPath() {
         return path;
     }
@@ -207,7 +245,7 @@ public final class PathingBehavior {
             path = null;
             cursor = 0;
             cooldown = 0;
-            trackPosition = false;
+            stepProgress.reset();
             cancelSearch();
         }
     }
@@ -351,52 +389,52 @@ public final class PathingBehavior {
         return goal.isInGoal(x, y, z);
     }
 
-    private void checkStuck(LocalPlayer p) {
-        if (!trackPosition) {
-            trackPosition = true;
-            lastX = p.getX();
-            lastY = p.getY();
-            lastZ = p.getZ();
-            stuckTicks = 0;
+    private void checkStuck(LocalPlayer player) {
+        if (atNode(player, cursor)) {
             return;
         }
-        double dx = p.getX() - lastX;
-        double dy = p.getY() - lastY;
-        double dz = p.getZ() - lastZ;
-        double moved = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (moved > 0.09) {
-            lastX = p.getX();
-            lastY = p.getY();
-            lastZ = p.getZ();
-            stuckTicks = 0;
-            return;
+        double dx = path.x(cursor) + 0.5 - player.getX();
+        double dz = path.z(cursor) + 0.5 - player.getZ();
+        double distance = Math.hypot(dx, dz);
+        int heightChange = cursor > 0 ? Math.abs(path.y(cursor) - path.y(cursor - 1)) : 0;
+        if (heightChange > 1 || heightChange == 1
+                && (player.onGround() || player.isInWater() || player.onClimbable())) {
+            distance += Math.abs(path.y(cursor) - player.getY());
         }
-        if (!p.onGround() || p.isInWater() || p.onClimbable()) {
-            return;
-        }
-        stuckTicks++;
-        int limit = (int) Math.max(10, settings.stuckSeconds * 20);
-        if (stuckTicks > limit) {
-            stuckTicks = 0;
-            stuckReplans++;
-            if (stuckReplans > 3) {
-                failed = true;
-                failReason = "stuck";
-                active = false;
-                path = null;
-                stopBreaking();
-                input.release();
-                if (settings.notifyChat) {
-                    notify("stuck, giving up", ChatFormatting.RED);
-                }
-                return;
-            }
-            path = null;
-            cursor = 0;
-            cooldown = settings.replanTicks;
+        int timeout = (int) Math.max(12, settings.stuckSeconds * 20);
+        if (stepProgress.stalled(distance, timeout)
+                || (player.onGround() && stepProgress.outOfJumps())) {
+            rejectStep();
         }
     }
 
+    private void rejectStep() {
+        int x = path.x(cursor);
+        int y = path.y(cursor);
+        int z = path.z(cursor);
+        if (cursor > 0) {
+            long from = AStarPathFinder.key(path.x(cursor - 1), path.y(cursor - 1), path.z(cursor - 1));
+            long to = AStarPathFinder.key(x, y, z);
+            var alternatives = new HashSet<>(blockedSteps.getOrDefault(from, Set.of()));
+            alternatives.add(to);
+            blockedSteps.put(from, Set.copyOf(alternatives));
+        }
+        path = null;
+        cursor = 0;
+        stepProgress.reset();
+        stopBreaking();
+        releaseInput();
+        if (++rejectedSteps >= 16) {
+            failed = true;
+            failReason = "no usable route after repeated blocked steps";
+            active = false;
+            return;
+        }
+        if (settings.debug) {
+            notify("blocked step to " + x + " " + y + " " + z + "; looking for a detour", ChatFormatting.YELLOW);
+        }
+        cooldown = 2;
+    }
     // search
 
     private void requestPath() {
@@ -420,27 +458,46 @@ public final class PathingBehavior {
         searchCancel = cancel;
         var options = settings.toPathSettings();
         PlayerVitals.read(p).adapt(options);
+        var skipped = Map.copyOf(blockedSteps);
         options.allowBreak &= goalMayExcavate;
         options.allowPlace &= findBlockItem(p) >= 0;
         CompletableFuture.supplyAsync(() -> {
+            options.allowCobwebTraversal = false;
             var cleanOptions = options.copy();
             cleanOptions.allowBreak = false;
-            PathResult clean = new AStarPathFinder(cleanOptions).find(snap, g, sx, sy, sz, cancel);
-            if (clean.complete() || cancel.get() || !options.allowBreak) {
-                return new Pending(gen, clean, false);
+            PathResult clean = new AStarPathFinder(cleanOptions, skipped).find(snap, g, sx, sy, sz, cancel);
+            Pending best = new Pending(gen, clean, false);
+            if (clean.complete() || cancel.get()) {
+                return best;
             }
-            PathResult dug = new AStarPathFinder(options).find(snap, g, sx, sy, sz, cancel);
-            if (dug.complete() || (dug.hasPath() && (!clean.hasPath()
-                    || remaining(g, dug.path()) < remaining(g, clean.path())))) {
-                return new Pending(gen, dug, true);
+            if (options.allowBreak) {
+                PathResult dug = new AStarPathFinder(options, skipped).find(snap, g, sx, sy, sz, cancel);
+                if (dug.complete()) {
+                    return new Pending(gen, dug, true);
+                }
+                if (makesMoreProgress(g, dug, clean)) {
+                    best = new Pending(gen, dug, true);
+                }
             }
-            return new Pending(gen, clean, false);
+            if (snap.containsCobweb() && !cancel.get()) {
+                cleanOptions.allowCobwebTraversal = true;
+                PathResult throughWeb = new AStarPathFinder(cleanOptions, skipped).find(snap, g, sx, sy, sz, cancel);
+                if (throughWeb.complete() || makesMoreProgress(g, throughWeb, best.result)) {
+                    return new Pending(gen, throughWeb, false);
+                }
+            }
+            return best;
         }, search).whenComplete((res, err) -> mc.execute(() -> {
             if (gen == generation && !cancel.get()) {
                 pending = err == null ? res : new Pending(gen,
                         PathResult.failure("search error: " + err.getMessage(), 0, 0), false);
             }
         }));
+    }
+
+    private static boolean makesMoreProgress(Goal goal, PathResult candidate, PathResult previous) {
+        return candidate.hasPath() && (!previous.hasPath()
+                || remaining(goal, candidate.path()) < remaining(goal, previous.path()));
     }
 
     private static double remaining(Goal goal, Path path) {
@@ -462,7 +519,7 @@ public final class PathingBehavior {
             path = r.path();
             excavation = result.excavation;
             cursor = 0;
-            trackPosition = false;
+            stepProgress.reset();
             if (settings.debug) {
                 notify("path " + path.size() + " nodes, " + (r.complete() ? "complete" : "partial")
                         + ", visited " + r.visited() + ", " + r.elapsedMs() + "ms", ChatFormatting.GRAY);
@@ -540,6 +597,7 @@ public final class PathingBehavior {
         // Advance over nodes we already stand at.
         int guard = 0;
         while (cursor < path.size() && atNode(p, cursor) && guard++ < 16) {
+            stepProgress.reset();
             if (++cursor == 2) {
                 stuckReplans = 0;
             }
@@ -582,9 +640,27 @@ public final class PathingBehavior {
             return;
         }
 
+        boolean waterSurface = isWaterSurface(next);
         boolean missingSupport = requiresSupport(nx, ny, nz);
         if (!missingSupport || !settings.allowPlace) {
             restorePlacementLook();
+        }
+
+        if (missingSupport && settings.allowPlace && isAscendingStep(cursor) && findBlockItem(p) >= 0) {
+            BlockPos approach = new BlockPos(path.x(cursor - 1), path.y(cursor - 1), path.z(cursor - 1));
+            if (isWaterSurface(approach)
+                    && Math.hypot(p.getX() - approach.getX() - 0.5, p.getZ() - approach.getZ() - 0.5) < 0.7) {
+                if (p.isSwimming()) {
+                    p.setSprinting(false);
+                }
+                input.jump = p.isInWater();
+                BlockPos launchSupport = approach.below();
+                if (!launchSupport.equals(pendingSupport)) {
+                    aimAndPlace(p, launchSupport, p.getY() >= approach.getY() + 0.02, true);
+                }
+                input.refresh();
+                return;
+            }
         }
 
         if (isPillarStep(cursor) && missingSupport) {
@@ -597,6 +673,9 @@ public final class PathingBehavior {
                 BlockPos support = new BlockPos(nx, ny - 1, nz);
                 if (!support.equals(pendingSupport)) {
                     input.jump = p.onGround() && mc.level.noCollision(p, p.getBoundingBox().expandTowards(0, 1.0, 0));
+                    if (input.jump) {
+                        stepProgress.recordJump();
+                    }
                     aimAndPlace(p, support, p.getY() >= ny + 0.02);
                 }
             }
@@ -627,7 +706,18 @@ public final class PathingBehavior {
 
         if (horiz <= 1.8 && missingSupport && (settings.safeFall || settings.allowPlace)) {
             BlockPos support = next.below();
-            if (settings.allowPlace && findBlockItem(p) >= 0) {
+            if (settings.allowPlace && findBlockItem(p) >= 0 && p.isInWater()) {
+                if (p.isSwimming()) {
+                    p.setSprinting(false);
+                }
+                input.jump = true;
+                if (!support.equals(pendingSupport) && !aimAndPlace(p, support, true)) {
+                    input.forward = true;
+                    input.refreshHeading(yaw, p.getYRot());
+                } else {
+                    input.refresh();
+                }
+            } else if (settings.allowPlace && findBlockItem(p) >= 0) {
                 input.shift = true;
                 input.refresh();
                 if (!support.equals(pendingSupport) && !aimAndPlace(p, support, p.isCrouching())
@@ -639,20 +729,34 @@ public final class PathingBehavior {
             }
             return;
         }
+        int steeringNode = lookAheadOnGround(p);
+        double steerX = path.x(steeringNode) + 0.5 - p.getX();
+        double steerZ = path.z(steeringNode) + 0.5 - p.getZ();
+        double runway = Math.hypot(steerX, steerZ);
+        double brakingDistance = Math.max(1.0, p.getDeltaMovement().horizontalDistance() * 4.0);
+        yaw = heading(steerX, steerZ);
         input.forward = true;
-        if (settings.allowSprint && canSprint(p) && horiz > 1.1 && !p.isInWater()) {
+        if (settings.allowSprint && canSprint(p) && runway > brakingDistance
+                && !p.isInWater() && !p.onClimbable() && !isDescendingStep(cursor)) {
             input.sprint = true;
         }
 
         if (p.isInWater()) {
-            if (dy > 0.25) {
-                input.jump = true;
+            input.sprint = canSprintSwim(p, yaw, dy);
+            if (!input.sprint && p.isSwimming()) {
+                p.setSprinting(false);
+            }
+            boolean leavingWater = !feetFluid.is(FluidTags.WATER) && !waterSurface;
+            input.jump = dy > 0.15 || leavingWater || waterSurface;
+            input.shift = !input.jump && dy < -0.65;
+            if (waterSurface && horiz < 0.45) {
+                input.forward = false;
             }
         } else if (p.onClimbable()) {
             if (dy > 0.05 || p.horizontalCollision) {
                 input.jump = true;
             }
-        } else if (dy > 0.45) {
+        } else if (p.onGround() && dy > 0.45 && isAscendingStep(cursor)) {
             input.jump = true;
         }
 
@@ -666,17 +770,88 @@ public final class PathingBehavior {
             }
         }
 
-        if (input.jump && !p.isInWater() && !p.onClimbable()
-                && !mc.level.noCollision(p, p.getBoundingBox().expandTowards(0, 0.4, 0))) {
-            input.jump = false;
+        if (input.jump && !p.isInWater() && !p.onClimbable()) {
+            if (stepProgress.outOfJumps()
+                    || !mc.level.noCollision(p, p.getBoundingBox().expandTowards(0, 0.4, 0))) {
+                input.jump = false;
+            } else {
+                stepProgress.recordJump();
+            }
         }
-
         // Stealth near sculk sensors.
         if (settings.sensorStealth && nearSensor(p)) {
             input.shift = true;
         }
 
         input.refreshHeading(yaw, p.getYRot());
+    }
+
+    private boolean canSprintSwim(LocalPlayer player, float heading, double dy) {
+        if (!settings.allowSprint || !settings.allowWater || !canSprint(player)
+                || (!player.isUnderWater() && !player.isSwimming())
+                || Math.abs(dy) > 0.6 || Math.abs(player.getXRot()) > 18.0F
+                || !MovementKeys.toward(heading, player.getYRot()).forward
+                || PlayerVitals.read(player).lowAir()
+                || path.straightRunEnd(cursor, 1) == cursor) {
+            return false;
+        }
+        // Keep enough room to stop swimming before a shallow cell or a climb onto land.
+        for (int i = cursor; i <= cursor + 1; i++) {
+            BlockPos feet = new BlockPos(path.x(i), path.y(i), path.z(i));
+            if (!mc.level.hasChunkAt(feet) || !mc.level.getFluidState(feet).is(FluidTags.WATER)
+                    || !mc.level.getFluidState(feet.above()).is(FluidTags.WATER)
+                    || !mc.level.getBlockState(feet).getCollisionShape(mc.level, feet).isEmpty()
+                    || !mc.level.getBlockState(feet.above()).getCollisionShape(mc.level, feet.above()).isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private int lookAheadOnGround(LocalPlayer player) {
+        if (cursor == 0 || !player.onGround() || player.isInWater() || player.onClimbable()) {
+            return cursor;
+        }
+        int end = path.straightRunEnd(cursor, 3);
+        if (end == cursor) {
+            return cursor;
+        }
+        int dx = path.x(cursor) - path.x(cursor - 1);
+        int dz = path.z(cursor) - path.z(cursor - 1);
+        double offsetX = player.getX() - (path.x(cursor) + 0.5);
+        double offsetZ = player.getZ() - (path.z(cursor) + 0.5);
+        double lateral = Math.abs(offsetX * dz - offsetZ * dx) / Math.hypot(dx, dz);
+        if (lateral > 0.30) {
+            return cursor;
+        }
+        for (int i = cursor; i <= end; i++) {
+            int x = path.x(i);
+            int y = path.y(i);
+            int z = path.z(i);
+            if (!clearRunningCell(x, y, z)
+                    || (dx != 0 && dz != 0
+                        && (!clearRunningCell(x - dx, y, z) || !clearRunningCell(x, y, z - dz)))) {
+                return Math.max(cursor, i - 1);
+            }
+        }
+        return end;
+    }
+
+    private boolean clearRunningCell(int x, int y, int z) {
+        BlockPos feet = new BlockPos(x, y, z);
+        BlockPos head = feet.above();
+        BlockPos floor = feet.below();
+        return mc.level.hasChunkAt(feet)
+                && mc.level.getFluidState(feet).isEmpty()
+                && mc.level.getFluidState(head).isEmpty()
+                && mc.level.getFluidState(floor).isEmpty()
+                && !blocking(feet) && !blocking(head)
+                && mc.level.getBlockState(floor).isCollisionShapeFullBlock(mc.level, floor)
+                && !mc.level.getBlockState(floor).is(Blocks.MAGMA_BLOCK);
+    }
+
+    private boolean isAscendingStep(int i) {
+        return i > 0 && path.y(i) > path.y(i - 1);
     }
 
     private boolean isPillarStep(int i) {
@@ -690,7 +865,16 @@ public final class PathingBehavior {
     }
 
     private boolean atNode(LocalPlayer p, int i) {
+        if (i > 0 && path.y(i) == path.y(i - 1) + 1 && !p.onGround() && !p.isInWater() && !p.onClimbable()) {
+            return false;
+        }
         if (i > 0 && (settings.safeFall || settings.allowPlace) && requiresSupport(path.x(i), path.y(i), path.z(i))) {
+            return false;
+        }
+        BlockPos feet = new BlockPos(path.x(i), path.y(i), path.z(i));
+        if (i > 0 && excavation && settings.allowBreak
+                && (mc.level.getBlockState(feet).is(Blocks.COBWEB)
+                || mc.level.getBlockState(feet.above()).is(Blocks.COBWEB))) {
             return false;
         }
         double dx = path.x(i) + 0.5 - p.getX();
@@ -698,7 +882,8 @@ public final class PathingBehavior {
         double py = p.getY();
         int ny = path.y(i);
         double upperTolerance = isDescendingStep(i) ? 0.35 : 1.2;
-        return dx * dx + dz * dz < 0.55 * 0.55 && py >= ny - 0.35 && py <= ny + upperTolerance;
+        double lowerTolerance = p.isInWater() && isWaterSurface(new BlockPos(path.x(i), ny, path.z(i))) ? 0.50 : 0.35;
+        return dx * dx + dz * dz < 0.55 * 0.55 && py >= ny - lowerTolerance && py <= ny + upperTolerance;
     }
 
     // breaking
@@ -733,8 +918,7 @@ public final class PathingBehavior {
         if (!state.getFluidState().isEmpty()) {
             return false;
         }
-        VoxelShape shape = state.getCollisionShape(mc.level, pos);
-        return !shape.isEmpty();
+        return state.is(Blocks.COBWEB) || !state.getCollisionShape(mc.level, pos).isEmpty();
     }
 
     private void startBreak(LocalPlayer p, BlockPos pos) {
@@ -760,7 +944,8 @@ public final class PathingBehavior {
             return false;
         }
         BlockState state = mc.level.getBlockState(breaking);
-        if (state.isAir() || state.getCollisionShape(mc.level, breaking).isEmpty()) {
+        if (state.isAir() || (!state.is(Blocks.COBWEB)
+                && state.getCollisionShape(mc.level, breaking).isEmpty())) {
             mc.gameMode.stopDestroyBlock();
             breaking = null;
             breakingStarted = false;
@@ -806,9 +991,15 @@ public final class PathingBehavior {
         return state.getCollisionShape(mc.level, below).isEmpty();
     }
 
+    private boolean isWaterSurface(BlockPos feet) {
+        return settings.allowWater && mc.level.getFluidState(feet).isEmpty()
+                && mc.level.getFluidState(feet.below()).is(FluidTags.WATER);
+    }
+
     private boolean requiresSupport(int x, int y, int z) {
-        BlockState feet = mc.level.getBlockState(new BlockPos(x, y, z));
-        return !feet.getFluidState().is(net.minecraft.tags.FluidTags.WATER)
+        BlockPos pos = new BlockPos(x, y, z);
+        BlockState feet = mc.level.getBlockState(pos);
+        return !feet.getFluidState().is(FluidTags.WATER) && !isWaterSurface(pos)
                 && !feet.is(BlockTags.CLIMBABLE) && needsSupport(x, y, z);
     }
 
@@ -825,7 +1016,11 @@ public final class PathingBehavior {
 
     /** Returns true while a usable face is in sight, including the tick spent aiming at it. */
     private boolean aimAndPlace(LocalPlayer player, BlockPos target, boolean ready) {
-        BlockHitResult face = Placement.supportFace(mc.level, player, target);
+        return aimAndPlace(player, target, ready, false);
+    }
+
+    private boolean aimAndPlace(LocalPlayer player, BlockPos target, boolean ready, boolean replaceWater) {
+        BlockHitResult face = Placement.supportFace(mc.level, player, target, replaceWater);
         if (face == null) {
             aimedSupport = null;
             return false;

@@ -53,7 +53,10 @@ public record PlayerVitals(float health, float maxHealth, float absorption, int 
         options.allowLava &= protectedFromLava();
         options.allowSubmerged &= !lowAir();
         options.waterCost += Math.max(0.25, 3.0 - 2.0 * waterEfficiency);
-        options.submergedCost = invulnerable || waterBreathing ? 1.0 : 4.0 + (1.0 - (double) air / maxAir) * 8.0;
+        double breath = Math.clamp((double) air / Math.max(1, maxAir), 0.0, 1.0);
+        options.submergedCost = invulnerable || waterBreathing ? 0.25
+                : options.allowSprint && breath >= 0.65 ? 0.5 + (1.0 - breath) * 3.0
+                : 4.0 + (1.0 - breath) * 8.0;
         if (!invulnerable) {
             double vulnerability = Math.max(0.0, 1.0 - (health + absorption) / Math.max(1.0, maxHealth));
             options.hazardPenalty *= 1.0 + vulnerability + (20.0 - Math.min(20.0, armor)) / 20.0;

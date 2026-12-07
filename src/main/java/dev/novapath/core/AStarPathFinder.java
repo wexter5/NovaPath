@@ -1,5 +1,7 @@
 package dev.novapath.core;
 
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -13,13 +15,19 @@ public final class AStarPathFinder {
     private static final int MIN = Integer.MIN_VALUE;
 
     private final PathSettings s;
+    private final Map<Long, Set<Long>> blockedSteps;
 
     // Reused per expansion (finder is single-threaded).
     private double tmpExtra;
     private boolean tmpPlace;
 
     public AStarPathFinder(PathSettings settings) {
+        this(settings, Map.of());
+    }
+
+    public AStarPathFinder(PathSettings settings, Map<Long, Set<Long>> blockedSteps) {
         this.s = settings;
+        this.blockedSteps = blockedSteps;
     }
 
     public PathResult find(WorldView world, Goal goal, int sx, int sy, int sz, AtomicBoolean cancel) {
@@ -114,7 +122,9 @@ public final class AStarPathFinder {
 
     private void expand(WorldView w, Goal goal, NodeTable table, LongHeap open,
                         long parentKey, int x, int y, int z, double g) {
-        boolean jumpClear = w.inWorld(y + 2) && BlockFlags.isPassable(w.flags(x, y + 2, z));
+        boolean jumpClear = w.inWorld(y + 2) && walkThrough(w.flags(x, y + 2, z));
+        boolean inWater = s.allowWater && isWater(w, x, y, z);
+        boolean waterSurface = s.allowWater && !inWater && isWater(w, x, y - 1, z);
         // 8 horizontal directions
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
@@ -135,8 +145,14 @@ public final class AStarPathFinder {
                     }
                 }
                 double base = diagonal ? s.diagonalCost : s.walkCost;
-                if (s.allowSprint) {
+                if (s.allowSprint && !inWater && !waterSurface) {
                     base *= s.sprintMultiplier;
+                }
+                if (waterSurface && !diagonal && s.allowPlace && jumpClear
+                        && hasPlacementAnchor(w, x, y - 1, z)
+                        && canPlaceShoreStep(w, x + dx, y, z + dz)) {
+                    add(table, open, goal, parentKey, x + dx, y + 1, z + dz,
+                            g + base + s.stepUpCost + s.placePenalty, w);
                 }
                 int ny = resolveColumn(w, x + dx, z + dz, y, jumpClear);
                 if (!diagonal && s.allowBreak && goal.heuristic(x + dx, y - 1, z + dz)
@@ -150,9 +166,12 @@ public final class AStarPathFinder {
                         && (!canOccupy(w, x + dx, ny, z) || !canOccupy(w, x, ny, z + dz)))) {
                     continue;
                 }
+                double swimDiscount = s.allowSprint && inWater && ny == y
+                        && isWater(w, x, y + 1, z) && isWater(w, x + dx, y, z + dz)
+                        && isWater(w, x + dx, y + 1, z + dz) ? Math.min(1.0, s.waterCost * 0.2) : 0.0;
                 add(table, open, goal, parentKey,
                         x + dx, ny, z + dz,
-                        g + base + tmpExtra, w);
+                        g + Math.max(0.1, base + tmpExtra - swimDiscount), w);
             }
         }
 
@@ -175,8 +194,11 @@ public final class AStarPathFinder {
             add(table, open, goal, parentKey, x, y + 1, z,
                     g + s.walkCost + s.stepUpCost, w);
         }
-        if (s.allowWater && isWater(w, x, y, z) && canOccupy(w, x, y + 1, z)) {
+        if (inWater && canOccupy(w, x, y + 1, z)) {
             add(table, open, goal, parentKey, x, y + 1, z, g + s.swimUpCost, w);
+        }
+        if ((inWater || waterSurface) && isWater(w, x, y - 1, z) && canOccupy(w, x, y - 1, z)) {
+            add(table, open, goal, parentKey, x, y - 1, z, g + s.waterCost, w);
         }
         if (isSupport(w, x, y - 1, z) || isClimbAt(w, x, y, z)) {
             tmpExtra = 0;
@@ -187,7 +209,7 @@ public final class AStarPathFinder {
         }
 
         // parkour
-        if (s.allowParkour && jumpClear) {
+        if (s.allowParkour && jumpClear && !inWater && !waterSurface) {
             for (int dx = -1; dx <= 1; dx++) {
                 for (int dz = -1; dz <= 1; dz++) {
                     if (dx == 0 && dz == 0) {
@@ -356,7 +378,7 @@ public final class AStarPathFinder {
             boolean ok = true;
             for (int yy = fromY; yy <= fromY + 1; yy++) {
                 int f = w.flags(x, yy, z);
-                if (BlockFlags.isPassable(f)) {
+                if (walkThrough(f)) {
                     continue;
                 }
                 double hardness = w.hardness(x, yy, z);
@@ -376,6 +398,19 @@ public final class AStarPathFinder {
         return MIN;
     }
 
+    private boolean canPlaceShoreStep(WorldView world, int x, int y, int z) {
+        int flags = world.flags(x, y, z);
+        if ((flags & ~BlockFlags.PASSABLE) != BlockFlags.AIR || !canOccupy(world, x, y + 1, z)) {
+            return false;
+        }
+        return hasPlacementAnchor(world, x, y, z);
+    }
+
+    private boolean hasPlacementAnchor(WorldView world, int x, int y, int z) {
+        return isSupport(world, x, y - 1, z) || isSupport(world, x + 1, y, z)
+                || isSupport(world, x - 1, y, z) || isSupport(world, x, y, z + 1) || isSupport(world, x, y, z - 1);
+    }
+
     private double descendingCut(WorldView world, int x, int fromY, int z) {
         if (!isSupport(world, x, fromY - 2, z)
                 || BlockFlags.isDanger(world.flags(x, fromY - 2, z))) {
@@ -388,7 +423,7 @@ public final class AStarPathFinder {
             if (BlockFlags.has(flags, BlockFlags.LIQUID) || BlockFlags.isDanger(flags)) {
                 return Double.POSITIVE_INFINITY;
             }
-            if (!BlockFlags.isPassable(flags)) {
+            if (!walkThrough(flags)) {
                 double hardness = world.hardness(x, y, z);
                 if (hardness < 0 || !BlockFlags.has(flags, BlockFlags.BREAKABLE) || opensIntoFluid(world, x, y, z)) {
                     return Double.POSITIVE_INFINITY;
@@ -419,10 +454,10 @@ public final class AStarPathFinder {
             if (BlockFlags.isLava(f) || !allowsFluid(f, w.flags(x, yy + 1, z))) {
                 return MIN;
             }
-            if (!BlockFlags.isPassable(f)) {
+            if (!walkThrough(f)) {
                 return MIN;
             }
-            if (!BlockFlags.isPassable(w.flags(x, yy + 1, z))) {
+            if (!walkThrough(w.flags(x, yy + 1, z))) {
                 return MIN;
             }
             if (BlockFlags.isWater(f)) {
@@ -454,6 +489,9 @@ public final class AStarPathFinder {
     }
 
     private void scoreSupport(int support) {
+        if (BlockFlags.has(support, BlockFlags.SLOW)) {
+            tmpExtra += 2.0;
+        }
         if (BlockFlags.isBouncy(support)) {
             tmpExtra += s.bounceBonus;
         }
@@ -486,8 +524,12 @@ public final class AStarPathFinder {
         if (BlockFlags.isWater(head)) {
             tmpExtra += s.submergedCost;
         }
-        if (!BlockFlags.isPassable(feet) || !BlockFlags.isPassable(head)) {
+        if (!walkThrough(feet) || !walkThrough(head)) {
             return false;
+        }
+        int space = feet | head;
+        if (BlockFlags.has(space, BlockFlags.SLOW)) {
+            tmpExtra += BlockFlags.has(space, BlockFlags.COBWEB) ? 20.0 : 3.0;
         }
         if (s.avoidHazards && BlockFlags.isDanger(feet)) {
             tmpExtra += s.hazardPenalty;
@@ -501,12 +543,17 @@ public final class AStarPathFinder {
         return true;
     }
 
+    private boolean walkThrough(int flags) {
+        return BlockFlags.isPassable(flags)
+                && (s.allowCobwebTraversal || !BlockFlags.has(flags, BlockFlags.COBWEB));
+    }
+
     private boolean canOccupyAfterBreak(WorldView w, int x, int y, int z) {
         return w.inWorld(y) && w.inWorld(y + 1);
     }
 
     private boolean isSupport(WorldView w, int x, int y, int z) {
-        if (!w.inWorld(y)) {
+        if (!w.inWorld(y) || !w.isLoaded(x, z)) {
             return false;
         }
         int f = w.flags(x, y, z);
@@ -531,6 +578,12 @@ public final class AStarPathFinder {
             return;
         }
         long key = key(x, y, z);
+        if (!blockedSteps.isEmpty()) {
+            Set<Long> blockedFromParent = blockedSteps.get(parentKey);
+            if (blockedFromParent != null && blockedFromParent.contains(key)) {
+                return;
+            }
+        }
         int idx = table.getOrInsert(key);
         if (table.isClosed(idx)) {
             return;

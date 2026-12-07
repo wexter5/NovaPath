@@ -6,6 +6,7 @@ import dev.novapath.mc.BlockAccess;
 import dev.novapath.mc.BlockBreaking;
 import dev.novapath.mc.FluidSafety;
 import dev.novapath.mc.WorldScanner;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -15,6 +16,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.List;
 import java.util.Set;
@@ -31,6 +33,7 @@ public final class MineProcess extends Process {
     private final boolean diamond;
     private final boolean continuesSearch;
     private final Set<BlockPos> blacklist = new HashSet<>();
+    private final Set<BlockPos> vein = new LinkedHashSet<>();
 
     private List<WorldScanner.Found> candidates = List.of();
     private int candidateIndex;
@@ -49,6 +52,7 @@ public final class MineProcess extends Process {
     private BlockPos pickupGoal;
     private int pickupTicks;
     private int emptyPickupTicks;
+    private boolean sawDrop;
 
 
     public MineProcess(ClientRuntime rt, Predicate<BlockState> target, String label, int max, boolean diamond) {
@@ -105,6 +109,7 @@ public final class MineProcess extends Process {
                 exploring = false;
                 scan = null;
                 candidates = List.of();
+                vein.clear();
                 scannedArea = false;
                 candidateIndex = 0;
                 recovering = true;
@@ -126,9 +131,11 @@ public final class MineProcess extends Process {
             if (!target.test(state)) {
                 if (breakingStarted && !state.equals(originalState)) {
                     mined++;
+                    rememberVein(current);
                     pickupOrigin = current;
                     pickupTicks = 0;
                     emptyPickupTicks = 0;
+                    sawDrop = false;
                 }
                 clearTarget(false);
                 return;
@@ -179,20 +186,22 @@ public final class MineProcess extends Process {
             }
             exploring = false;
         }
-        while (candidateIndex < candidates.size()) {
-            BlockPos pos = candidates.get(candidateIndex++).pos();
-            if (blacklist.contains(pos) || !mc().level.hasChunkAt(pos)) {
-                continue;
-            }
-            BlockState state = mc().level.getBlockState(pos);
-            if (!state.isAir() && target.test(state) && state.getDestroySpeed(mc().level, pos) >= 0
-                    && !BlockBreaking.supportsPlayer(player, pos)
-                    && (!settings().legitMine || BlockAccess.visibleFace(player, pos) != null)) {
+        var neighbors = vein.iterator();
+        while (neighbors.hasNext()) {
+            BlockPos pos = neighbors.next();
+            neighbors.remove();
+            if (isMiningCandidate(player, pos)) {
                 current = pos;
                 return;
             }
         }
-
+        while (candidateIndex < candidates.size()) {
+            BlockPos pos = candidates.get(candidateIndex++).pos();
+            if (isMiningCandidate(player, pos)) {
+                current = pos;
+                return;
+            }
+        }
         if (scannedArea) {
             scannedArea = false;
             if (continuesSearch) {
@@ -208,15 +217,31 @@ public final class MineProcess extends Process {
             int high = diamond ? 16 : center.getY() + 48;
             scan = new WorldScanner.MiningScan(mc().level, center, settings().mineScanRadius, low, high);
         }
-        if (!scan.tick(target, blacklist)) {
-            return;
-        }
-        candidates = scan.results();
+        scannedArea = scan.tick(target, blacklist);
+        candidates = scan.drainResults();
         candidateIndex = 0;
-        scan = null;
-        scannedArea = true;
+        if (scannedArea) {
+            scan = null;
+        }
     }
 
+    private boolean isMiningCandidate(LocalPlayer player, BlockPos pos) {
+        if (blacklist.contains(pos) || !mc().level.hasChunkAt(pos)) {
+            return false;
+        }
+        BlockState state = mc().level.getBlockState(pos);
+        return !state.isAir() && target.test(state) && state.getDestroySpeed(mc().level, pos) >= 0
+                && !BlockBreaking.supportsPlayer(player, pos) && FluidSafety.canBreak(mc().level, pos)
+                && (!settings().legitMine || BlockAccess.visibleFace(player, pos) != null);
+    }
+
+    private void rememberVein(BlockPos mined) {
+        for (BlockPos pos : BlockPos.betweenClosed(mined.offset(-1, -1, -1), mined.offset(1, 1, 1))) {
+            if (!pos.equals(mined) && mc().level.hasChunkAt(pos) && target.test(mc().level.getBlockState(pos))) {
+                vein.add(pos.immutable());
+            }
+        }
+    }
     private List<ItemEntity> dropsAround(BlockPos pos) {
         return mc().level.getEntitiesOfClass(ItemEntity.class, new AABB(pos).inflate(3, 5, 3));
     }
@@ -232,12 +257,13 @@ public final class MineProcess extends Process {
                 .min(Comparator.comparingDouble(item -> item.distanceToSqr(player)))
                 .orElse(null);
         if (drop == null) {
-            if (++emptyPickupTicks >= 12) {
+            if (++emptyPickupTicks >= (sawDrop ? 3 : 12)) {
                 finishPickup();
             }
             return;
         }
         emptyPickupTicks = 0;
+        sawDrop = true;
         if (player.getBoundingBox().inflate(0.7, 0.4, 0.7).intersects(drop.getBoundingBox())) {
             if (pathing().isActive()) {
                 pathing().stop();

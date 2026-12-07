@@ -4,6 +4,7 @@ import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
@@ -38,8 +39,15 @@ public final class Placement {
 
     /** Finds the first visible face that places into the target cell. */
     public static BlockHitResult supportFace(Level level, LocalPlayer player, BlockPos target) {
-        if (!level.hasChunkAt(target) || !level.getBlockState(target).canBeReplaced()
-                || !level.getFluidState(target).isEmpty()) {
+        return supportFace(level, player, target, false);
+    }
+
+    public static BlockHitResult supportFace(Level level, LocalPlayer player, BlockPos target, boolean replaceWater) {
+        if (!level.hasChunkAt(target) || !level.getBlockState(target).canBeReplaced()) {
+            return null;
+        }
+        var fluid = level.getFluidState(target);
+        if (!fluid.isEmpty() && !(replaceWater && fluid.is(FluidTags.WATER))) {
             return null;
         }
         Vec3 eye = player.getEyePosition();
