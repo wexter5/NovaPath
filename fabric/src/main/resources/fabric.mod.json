@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "novapath",
+  "version": "${version}",
+  "name": "NovaPath",
+  "description": "Client-side pathfinding, mining and travel automation for Minecraft 26.3.",
+  "authors": ["wexter5"],
+  "contact": {"issues": "https://github.com/wexter5/NovaPath/issues"},
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {"client": ["dev.novapath.fabric.NovaPathFabric"]},
+  "mixins": ["novapath.mixins.json"],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "fabric-api": "*",
+    "minecraft": "26.3",
+    "java": ">=25"
+  }
+}

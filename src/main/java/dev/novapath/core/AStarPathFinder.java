@@ -122,6 +122,10 @@ public final class AStarPathFinder {
 
     private void expand(WorldView w, Goal goal, NodeTable table, LongHeap open,
                         long parentKey, int x, int y, int z, double g) {
+        if (s.creativeFlight) {
+            expandFlight(w, goal, table, open, parentKey, x, y, z, g);
+            return;
+        }
         boolean jumpClear = w.inWorld(y + 2) && walkThrough(w.flags(x, y + 2, z));
         boolean inWater = s.allowWater && isWater(w, x, y, z);
         boolean waterSurface = s.allowWater && !inWater && isWater(w, x, y - 1, z);
@@ -313,6 +317,31 @@ public final class AStarPathFinder {
      * Finds a legal feet level in a column near {@code fromY}. Puts extra cost
      * into {@link #tmpExtra}.
      */
+    private void expandFlight(WorldView world, Goal goal, NodeTable table, LongHeap open,
+                              long parent, int x, int y, int z, double cost) {
+        for (int dy : new int[]{-1, 1}) {
+            if (canOccupy(world, x, y + dy, z)) {
+                add(table, open, goal, parent, x, y + dy, z, cost + 1.15, world);
+            }
+        }
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                if ((dx == 0 && dz == 0) || !world.isLoaded(x + dx, z + dz)) {
+                    continue;
+                }
+                boolean diagonal = dx != 0 && dz != 0;
+                if (diagonal && (!s.allowDiagonal || !world.isLoaded(x + dx, z)
+                        || !world.isLoaded(x, z + dz) || !canOccupy(world, x + dx, y, z)
+                        || !canOccupy(world, x, y, z + dz))) {
+                    continue;
+                }
+                if (canOccupy(world, x + dx, y, z + dz)) {
+                    add(table, open, goal, parent, x + dx, y, z + dz, cost + Math.hypot(dx, dz), world);
+                }
+            }
+        }
+    }
+
     private int resolveColumn(WorldView w, int x, int z, int fromY, boolean allowStep) {
         tmpExtra = 0;
         tmpPlace = false;

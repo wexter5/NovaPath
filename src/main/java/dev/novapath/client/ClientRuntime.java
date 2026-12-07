@@ -37,6 +37,7 @@ public final class ClientRuntime {
     private final PathRenderer renderer;
     private final Path configFile;
 
+    private final FlightLook flightLook = new FlightLook();
     private final FluidEscape fluidEscape = new FluidEscape(this);
     private PlayerVitals vitals;
     private boolean paused;
@@ -128,6 +129,7 @@ public final class ClientRuntime {
         boolean controlling = pathing.isActive() || pathing.isManual() || processes.isBusy();
         if (controlling && !vitals.mounted()) {
             if (fluidEscape.update(vitals)) {
+                flightLook.end(mc.player);
                 return;
             }
         } else if (fluidEscape.active()) {
@@ -151,6 +153,10 @@ public final class ClientRuntime {
                 pathing.applyMovement();
             }
         }
+    }
+
+    public FlightLook flightLook() {
+        return flightLook;
     }
 
     public PlayerVitals vitals() {
@@ -177,6 +183,9 @@ public final class ClientRuntime {
 
     public void setPaused(boolean paused) {
         this.paused = paused;
+        if (paused) {
+            flightLook.end(mc.player);
+        }
         fluidEscape.reset();
         if (paused) {
             if (mc.gameMode != null) {
@@ -187,6 +196,7 @@ public final class ClientRuntime {
     }
 
     public void onLogout() {
+        flightLook.end(mc.player);
         processes.cancel();
         queue.clear();
         macros.cancelPlayback();

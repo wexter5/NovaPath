@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "dev.novapath.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["CommandSuggestionsMixin", "AvatarRendererMixin", "MinecraftAttackMixin"],
+  "client": ["CommandSuggestionsMixin", "AvatarRendererMixin", "MinecraftAttackMixin", "PlayerInputMixin", "LevelGizmoMixin", "FlightMouseMixin", "FlightCameraMixin"],
   "injectors": {"defaultRequire": 1}
 }

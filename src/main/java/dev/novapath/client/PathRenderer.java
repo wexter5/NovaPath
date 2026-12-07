@@ -7,12 +7,10 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoProperties;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
-import net.minecraft.gizmos.SimpleGizmoCollector;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
-import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -76,24 +74,17 @@ public final class PathRenderer {
         trailLevel = null;
     }
 
-    public void extract(ExtractLevelRenderStateEvent event) {
-        if (rt.mc().player == null || event.getLevel() != rt.mc().level
-                || (!rt.settings().renderPath && !rt.settings().renderTrail)) {
+    public void extract(ClientLevel level, float partialTick) {
+        if (rt.mc().player == null || level == null) {
             return;
         }
-
-        var collector = new SimpleGizmoCollector();
-        try (Gizmos.TemporaryCollection ignored = Gizmos.withCollector(collector)) {
-            if (rt.settings().renderTrail && trailLevel == event.getLevel()) {
-                drawTrail();
-            }
-            if (rt.settings().renderPath) {
-                drawPath(event);
-            }
+        if (rt.settings().renderTrail && trailLevel == level) {
+            drawTrail();
         }
-        rt.mc().levelRenderer.addMainThreadGizmos(collector.drainGizmos());
+        if (rt.settings().renderPath) {
+            drawPath(level, partialTick);
+        }
     }
-
     private void drawTrail() {
         Vec3 previous = null;
         int index = 0;
@@ -107,7 +98,7 @@ public final class PathRenderer {
         }
     }
 
-    private void drawPath(ExtractLevelRenderStateEvent event) {
+    private void drawPath(ClientLevel level, float partialTick) {
         var pathing = rt.pathing();
         Path path = pathing.currentPath();
         if (path != null && !path.isEmpty()) {
@@ -133,13 +124,13 @@ public final class PathRenderer {
             drawActions(path, cursor);
         } else {
             BlockPos breaking = rt.visualBreakingTarget();
-            if (breaking != null && event.getLevel().hasChunkAt(breaking)) {
+            if (breaking != null && level.hasChunkAt(breaking)) {
                 actionBox(breaking, BREAK);
             }
         }
-        BlockPos goal = goalPosition(event, path);
+        BlockPos goal = goalPosition(level, path);
         if (goal != null) {
-            drawGoal(goal, event.getLevel().getGameTime() + event.getDeltaTracker().getGameTimeDeltaPartialTick(false));
+            drawGoal(goal, level.getGameTime() + partialTick);
         }
     }
 
@@ -159,7 +150,7 @@ public final class PathRenderer {
         placing.forEach(pos -> actionBox(pos, PLACE));
     }
 
-    private BlockPos goalPosition(ExtractLevelRenderStateEvent event, Path path) {
+    private BlockPos goalPosition(ClientLevel level, Path path) {
         BlockPos goal = switch (rt.pathing().goal()) {
             case Goals.BlockGoal g -> new BlockPos(g.x, g.y, g.z);
             case Goals.NearGoal g -> new BlockPos(g.x, g.y, g.z);
@@ -169,13 +160,13 @@ public final class PathRenderer {
                     yield new BlockPos(path.lastX(), path.lastY(), path.lastZ());
                 }
                 BlockPos column = new BlockPos(g.x, rt.mc().player.getBlockY(), g.z);
-                yield event.getLevel().hasChunkAt(column) ? new BlockPos(g.x,
-                        event.getLevel().getHeight(Heightmap.Types.MOTION_BLOCKING, g.x, g.z), g.z) : null;
+                yield level.hasChunkAt(column) ? new BlockPos(g.x,
+                        level.getHeight(Heightmap.Types.MOTION_BLOCKING, g.x, g.z), g.z) : null;
             }
             case null, default -> path != null && path.complete()
                     ? new BlockPos(path.lastX(), path.lastY(), path.lastZ()) : null;
         };
-        return goal != null && event.getLevel().hasChunkAt(goal) ? goal : null;
+        return goal != null && level.hasChunkAt(goal) ? goal : null;
     }
 
     private void drawGoal(BlockPos goal, float time) {

@@ -11,8 +11,6 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.ClientChatEvent;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.ExtractLevelRenderStateEvent;
-import net.neoforged.neoforge.client.event.MovementInputUpdateEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -35,10 +33,8 @@ public final class NovaPathClient {
         instance = this;
         modBus.addListener(this::registerKeys);
         NeoForge.EVENT_BUS.addListener(this::onChat);
-        NeoForge.EVENT_BUS.addListener(this::onMovementInput);
         NeoForge.EVENT_BUS.addListener(this::onClientTick);
         NeoForge.EVENT_BUS.addListener(this::onRenderGui);
-        NeoForge.EVENT_BUS.addListener(this::onExtractLevel);
         NeoForge.EVENT_BUS.addListener(this::onLoggingOut);
         NovaPath.LOG.info("NovaPath client hooks registered");
     }
@@ -73,18 +69,8 @@ public final class NovaPathClient {
         runtime().onChat(message);
     }
 
-    private void onMovementInput(MovementInputUpdateEvent event) {
-        runtime().onMovementInput();
-    }
-
     private void onClientTick(ClientTickEvent.Post event) {
         runtime().onClientTick();
-    }
-
-    private void onExtractLevel(ExtractLevelRenderStateEvent event) {
-        if (runtime != null) {
-            runtime.renderer().extract(event);
-        }
     }
 
     private void onRenderGui(RenderGuiEvent.Post event) {

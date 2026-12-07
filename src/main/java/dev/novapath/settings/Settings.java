@@ -107,6 +107,7 @@ public final class Settings {
     public boolean allowClimb = true;
     public boolean allowBoat = true;
     public boolean allowElytra = true;
+    public boolean allowCreativeFlight = true;
     public boolean allowGeyser = true;
     public boolean allowBounce = true;
     public boolean avoidHazards = true;
@@ -177,6 +178,7 @@ public final class Settings {
         regBool("allowLava", () -> allowLava, v -> allowLava = v, "path through lava (dangerous)");
         regBool("allowClimb", () -> allowClimb, v -> allowClimb = v, "climb ladders, vines and scaffolding");
         regBool("allowBoat", () -> allowBoat, v -> allowBoat = v, "use boats on water");
+        regBool("allowCreativeFlight", () -> allowCreativeFlight, v -> allowCreativeFlight = v, "allow creative flight for goto");
         regBool("allowElytra", () -> allowElytra, v -> allowElytra = v, "allow elytra in processes");
         regBool("allowGeyser", () -> allowGeyser, v -> allowGeyser = v, "ride 26.2 sulfur geysers");
         regBool("allowBounce", () -> allowBounce, v -> allowBounce = v, "use 26.3 shelf mushrooms");

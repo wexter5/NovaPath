@@ -5,7 +5,7 @@ issueTrackerURL = "https://github.com/wexter5/NovaPath/issues"
 
 [[mods]]
 modId = "novapath"
-version = "0.1.2"
+version = "0.1.2-hotfix"
 displayName = "NovaPath"
 authors = "wexter5"
 description = '''

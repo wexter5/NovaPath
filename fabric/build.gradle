@@ -1,0 +1,43 @@
+plugins {
+    id 'net.fabricmc.fabric-loom' version '1.19.4'
+}
+
+group = mod_group_id
+version = mod_version
+
+base {
+    archivesName = "novapath"
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+sourceSets.main.java {
+    srcDir rootProject.file('src/main/java')
+    exclude 'dev/novapath/client/NovaPathClient.java'
+}
+sourceSets.main.resources {
+    srcDir rootProject.file('src/main/resources')
+    exclude 'META-INF/neoforge.mods.toml'
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('processResources') {
+    inputs.property 'version', version
+    filesMatching('fabric.mod.json') {
+        expand version: version
+    }
+}
+
+tasks.named('jar') {
+    archiveClassifier = 'fabric'
+    from(rootProject.file('LICENSE'))
+}

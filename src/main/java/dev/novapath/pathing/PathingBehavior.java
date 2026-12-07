@@ -84,6 +84,8 @@ public final class PathingBehavior {
     private boolean breakingStarted;
     private boolean excavation;
     private boolean goalMayExcavate;
+    private boolean creativeFlight;
+    private double creativeLaunchY = Double.NaN;
     private int breakingTicks;
     private int placeCooldown;
     private BlockPos pendingSupport;
@@ -116,11 +118,24 @@ public final class PathingBehavior {
     }
 
     public void setGoal(Goal g, boolean mayExcavate) {
-        if (active && goal != null && !failed && goalMayExcavate == mayExcavate
+        setGoal(g, mayExcavate, false);
+    }
+
+    public void setFlightGoal(Goal goal) {
+        setGoal(goal, false, true);
+    }
+
+    private void setGoal(Goal g, boolean mayExcavate, boolean flight) {
+        if (active && goal != null && !failed && goalMayExcavate == mayExcavate && creativeFlight == flight
                 && Objects.equals(goal.describe(), g.describe())) {
             return;
         }
         goalMayExcavate = mayExcavate;
+        creativeFlight = flight;
+        LocalPlayer player = mc.player;
+        creativeLaunchY = flight && player != null && mc.level != null && player.onGround()
+                && mc.level.noCollision(player, player.getBoundingBox().expandTowards(0, 1.0, 0))
+                ? player.getY() + 1.0 : Double.NaN;
         excavation = false;
         stopBreaking();
         restorePlacementLook();
@@ -149,6 +164,8 @@ public final class PathingBehavior {
         path = null;
         cursor = 0;
         goal = null;
+        creativeFlight = false;
+        creativeLaunchY = Double.NaN;
         blockedSteps.clear();
         cancelSearch();
         stopBreaking();
@@ -192,7 +209,7 @@ public final class PathingBehavior {
     }
 
     public void previewActions(int index, Consumer<BlockPos> breakBlock, Consumer<BlockPos> placeBlock) {
-        if (path == null || mc.level == null || index < Math.max(1, cursor) || index >= path.size()) {
+        if (creativeFlight || path == null || mc.level == null || index < Math.max(1, cursor) || index >= path.size()) {
             return;
         }
         int x = path.x(index);
@@ -272,7 +289,7 @@ public final class PathingBehavior {
         if (path == null) {
             return "waiting";
         }
-        return (excavation ? "dig route " : "walk route ") + cursor + "/" + path.size();
+        return (creativeFlight ? "flight route " : excavation ? "dig route " : "walk route ") + cursor + "/" + path.size();
     }
 
     // tick
@@ -397,7 +414,7 @@ public final class PathingBehavior {
         double dz = path.z(cursor) + 0.5 - player.getZ();
         double distance = Math.hypot(dx, dz);
         int heightChange = cursor > 0 ? Math.abs(path.y(cursor) - path.y(cursor - 1)) : 0;
-        if (heightChange > 1 || heightChange == 1
+        if (creativeFlight || heightChange > 1 || heightChange == 1
                 && (player.onGround() || player.isInWater() || player.onClimbable())) {
             distance += Math.abs(path.y(cursor) - player.getY());
         }
@@ -442,7 +459,7 @@ public final class PathingBehavior {
         if (p == null || mc.level == null || goal == null) {
             return;
         }
-        if (calculating) {
+        if (calculating || (creativeFlight && !Double.isNaN(creativeLaunchY))) {
             return;
         }
         calculating = true;
@@ -459,8 +476,9 @@ public final class PathingBehavior {
         var options = settings.toPathSettings();
         PlayerVitals.read(p).adapt(options);
         var skipped = Map.copyOf(blockedSteps);
-        options.allowBreak &= goalMayExcavate;
-        options.allowPlace &= findBlockItem(p) >= 0;
+        options.creativeFlight = creativeFlight;
+        options.allowBreak &= goalMayExcavate && !creativeFlight;
+        options.allowPlace &= !creativeFlight && findBlockItem(p) >= 0;
         CompletableFuture.supplyAsync(() -> {
             options.allowCobwebTraversal = false;
             var cleanOptions = options.copy();
@@ -583,6 +601,11 @@ public final class PathingBehavior {
             input.refreshHeading(manualYaw, p.getYRot());
             return;
         }
+        if (p != null && mc.level != null && active && creativeFlight) {
+            applyCreativeFlight(p);
+            return;
+        }
+
         if (p == null || mc.level == null || !active || path == null) {
             restorePlacementLook();
             if (active && path == null) {
@@ -786,6 +809,70 @@ public final class PathingBehavior {
         input.refreshHeading(yaw, p.getYRot());
     }
 
+    private void applyCreativeFlight(LocalPlayer player) {
+        if (!player.isCreative() || !player.getAbilities().mayfly || player.isPassenger()) {
+            failed = true;
+            failReason = "creative flight unavailable";
+            active = false;
+            path = null;
+            cancelSearch();
+            releaseInput();
+            return;
+        }
+
+        input.override = true;
+        input.clear();
+        if (!Double.isNaN(creativeLaunchY)) {
+            if (player.getY() < creativeLaunchY - 0.1
+                    && mc.level.noCollision(player, player.getBoundingBox().expandTowards(0, 0.2, 0))) {
+                enableCreativeFlight(player);
+                input.jump = true;
+                input.refresh();
+            } else {
+                creativeLaunchY = Double.NaN;
+            }
+            return;
+        }
+        if (path == null) {
+            return;
+        }
+        while (cursor < path.size() && atNode(player, cursor)) {
+            cursor++;
+            stepProgress.reset();
+        }
+        if (cursor >= path.size()) {
+            return;
+        }
+
+        int nx = path.x(cursor);
+        int ny = path.y(cursor);
+        int nz = path.z(cursor);
+        BlockPos feet = new BlockPos(nx, ny, nz);
+        if (!mc.level.hasChunkAt(feet) || !mc.level.getBlockState(feet).getCollisionShape(mc.level, feet).isEmpty()
+                || !mc.level.getBlockState(feet.above()).getCollisionShape(mc.level, feet.above()).isEmpty()) {
+            rejectStep();
+            return;
+        }
+
+        double dx = nx + 0.5 - player.getX();
+        double dz = nz + 0.5 - player.getZ();
+        double dy = ny + 0.18 - player.getY();
+        if (!player.onGround() || dy > 0.20) {
+            enableCreativeFlight(player);
+        }
+        double verticalMomentum = player.getDeltaMovement().y * 0.75;
+        input.jump = dy - verticalMomentum > 0.20;
+        input.shift = player.getAbilities().flying && dy - verticalMomentum < -0.20;
+        input.forward = dx * dx + dz * dz > 0.11;
+        input.refreshHeading(heading(dx, dz), player.getYRot());
+    }
+
+    private static void enableCreativeFlight(LocalPlayer player) {
+        if (!player.getAbilities().flying) {
+            player.getAbilities().flying = true;
+            player.onUpdateAbilities();
+        }
+    }
     private boolean canSprintSwim(LocalPlayer player, float heading, double dy) {
         if (!settings.allowSprint || !settings.allowWater || !canSprint(player)
                 || (!player.isUnderWater() && !player.isSwimming())
@@ -865,6 +952,11 @@ public final class PathingBehavior {
     }
 
     private boolean atNode(LocalPlayer p, int i) {
+        if (creativeFlight) {
+            double dx = path.x(i) + 0.5 - p.getX();
+            double dz = path.z(i) + 0.5 - p.getZ();
+            return dx * dx + dz * dz < 0.28 && Math.abs(path.y(i) + 0.18 - p.getY()) < 0.34;
+        }
         if (i > 0 && path.y(i) == path.y(i - 1) + 1 && !p.onGround() && !p.isInWater() && !p.onClimbable()) {
             return false;
         }

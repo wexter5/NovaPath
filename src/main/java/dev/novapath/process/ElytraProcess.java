@@ -197,6 +197,7 @@ public final class ElytraProcess extends Process {
         }
         yaw = yawTo(player, targetX + 0.5, targetZ + 0.5);
         pitch = -16;
+        rt.flightLook().begin(player);
         player.setYRot(yaw);
         player.setXRot(pitch);
         if (player.onGround()) {
@@ -255,6 +256,7 @@ public final class ElytraProcess extends Process {
     private void applyRotation(LocalPlayer player, float heading, float tilt) {
         yaw = Mth.wrapDegrees(heading);
         pitch = tilt;
+        rt.flightLook().begin(player);
         player.setYRot(yaw);
         player.setXRot(pitch);
         pathing().manualMove(yaw, false, false, false, false);
@@ -336,6 +338,7 @@ public final class ElytraProcess extends Process {
 
     @Override
     public void onStop() {
+        rt.flightLook().end(mc().player);
         pathing().manualStop();
     }
 }

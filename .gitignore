@@ -22,3 +22,6 @@
 /coretest/run.err
 /coretest/run.out
 /coretest/thread.txt
+/fabric/build/
+/fabric/.gradle/
+/fabric/run/

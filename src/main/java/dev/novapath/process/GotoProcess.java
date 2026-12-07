@@ -8,6 +8,8 @@ import dev.novapath.core.goals.Goals;
 public final class GotoProcess extends Process {
     private final Goal goal;
     private final BoatProcess boat;
+    private final boolean directGoto;
+    private boolean flying;
 
     public GotoProcess(ClientRuntime rt, Goal goal) {
         this(rt, goal, false);
@@ -16,6 +18,7 @@ public final class GotoProcess extends Process {
     public GotoProcess(ClientRuntime rt, Goal goal, boolean useBoat) {
         super(rt);
         this.goal = goal;
+        directGoto = useBoat;
         boat = useBoat ? switch (goal) {
             case Goals.BlockGoal g -> new BoatProcess(rt, g.x, g.z);
             case Goals.XZGoal g -> new BoatProcess(rt, g.x, g.z);
@@ -26,12 +29,19 @@ public final class GotoProcess extends Process {
 
     @Override
     public String name() {
-        return "goto";
+        return flying ? "goto (creative flight)" : "goto";
     }
 
     @Override
     public void onStart() {
-        pathing().setGoal(goal);
+        var player = mc().player;
+        flying = directGoto && settings().allowCreativeFlight && player != null && !player.isPassenger()
+                && player.isCreative() && player.getAbilities().mayfly;
+        if (flying) {
+            pathing().setFlightGoal(goal);
+        } else {
+            pathing().setGoal(goal);
+        }
     }
 
     @Override
@@ -40,7 +50,7 @@ public final class GotoProcess extends Process {
             finish();
             return;
         }
-        if (boat != null && settings().allowBoat && mc().gameMode != null) {
+        if (!flying && boat != null && settings().allowBoat && mc().gameMode != null) {
             boolean wasActive = boat.active();
             if (boat.tick()) {
                 var player = mc().player;
@@ -60,6 +70,6 @@ public final class GotoProcess extends Process {
     }
 
     public boolean applyBoatInput() {
-        return boat != null && boat.applyInput();
+        return !flying && boat != null && boat.applyInput();
     }
 }

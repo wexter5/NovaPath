@@ -10,6 +10,7 @@ public final class ProcessManager {
     private final ClientRuntime rt;
     private final Deque<Process> queue = new ArrayDeque<>();
     private Process current;
+    private String lastFailure;
 
     public ProcessManager(ClientRuntime rt) {
         this.rt = rt;
@@ -44,6 +45,7 @@ public final class ProcessManager {
     }
 
     private void advance() {
+        lastFailure = rt.pathing().hasFailed() ? rt.pathing().failReason() : null;
         if (current != null) {
             current.onStop();
         }
@@ -56,6 +58,7 @@ public final class ProcessManager {
     }
 
     public void cancel() {
+        lastFailure = null;
         if (current != null) {
             current.onStop();
         }
@@ -75,6 +78,10 @@ public final class ProcessManager {
             current = next;
             next.onStart();
         }
+    }
+
+    public String lastFailure() {
+        return lastFailure;
     }
 
     public boolean isBusy() {

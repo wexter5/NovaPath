@@ -21,8 +21,13 @@ public final class NovaPathApi {
     }
 
     public static void navigate(Goal goal) {
+        navigate(goal, TravelMode.WALK);
+    }
+
+    public static void navigate(Goal goal, TravelMode mode) {
         ClientRuntime runtime = requireWorld();
-        runtime.processes().start(new GotoProcess(runtime, Objects.requireNonNull(goal)));
+        runtime.processes().start(new GotoProcess(runtime, Objects.requireNonNull(goal),
+                Objects.requireNonNull(mode) == TravelMode.AUTO));
     }
 
     public static void execute(String command) {
@@ -31,6 +36,23 @@ public final class NovaPathApi {
 
     public static void cancel() {
         execute("#stop");
+    }
+
+    public static void pause() {
+        requireWorld().setPaused(true);
+    }
+
+    public static void resume() {
+        requireWorld().setPaused(false);
+    }
+
+    public static NavigationStatus status() {
+        ClientRuntime runtime = requireWorld();
+        var pathing = runtime.pathing();
+        return new NavigationStatus(runtime.processes().status(), runtime.isPaused(),
+                pathing.isActive() || runtime.processes().isBusy(), pathing.currentPathIndex(),
+                Optional.ofNullable(pathing.goal()), Optional.ofNullable(pathing.currentPath()),
+                Optional.ofNullable(pathing.hasFailed() ? pathing.failReason() : runtime.processes().lastFailure()));
     }
 
     public static Optional<Path> currentPath() {

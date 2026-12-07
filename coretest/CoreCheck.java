@@ -67,6 +67,7 @@ public final class CoreCheck {
         miningDescent();
         fluidRoutes();
         unevenShore();
+        creativeFlight();
         cobwebRoutes();
         gap();
         geyser();
@@ -261,6 +262,22 @@ public final class CoreCheck {
         check(step.complete(), "shore: build one step against the bank");
         check(step.path().x(step.path().size() - 2) == 1 && step.path().y(step.path().size() - 2) == 67,
                 "shore: use intermediate height");
+    }
+
+    private static void creativeFlight() {
+        TestWorld world = new TestWorld();
+        int obstacle = BlockFlags.SOLID | BlockFlags.STANDABLE | BlockFlags.UNBREAKABLE;
+        world.put(2, 77, 0, obstacle);
+        world.put(2, 78, 0, obstacle);
+        var settings = new PathSettings();
+        settings.creativeFlight = true;
+        var result = new AStarPathFinder(settings).find(world, Goals.block(5, 77, 0), 0, 75, 0, new AtomicBoolean());
+        check(result.complete(), "flight: gain altitude and reach the elevated goal through air");
+        for (int i = 0; i < result.path().size(); i++) {
+            var path = result.path();
+            check(!BlockFlags.isSolid(world.flags(path.x(i), path.y(i), path.z(i)))
+                    && !BlockFlags.isSolid(world.flags(path.x(i), path.y(i) + 1, path.z(i))), "flight: don't fly into a wall");
+        }
     }
 
     private static void cobwebRoutes() {

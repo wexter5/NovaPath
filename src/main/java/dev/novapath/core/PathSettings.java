@@ -2,6 +2,7 @@ package dev.novapath.core;
 
 /** Tunables for one search. Copy before mutating shared instances. */
 public final class PathSettings {
+    public boolean creativeFlight;
     public boolean allowBreak = true;
     public boolean allowCobwebTraversal = true;
     public boolean allowPlace = true;
@@ -52,6 +53,7 @@ public final class PathSettings {
 
     public PathSettings copy() {
         PathSettings c = new PathSettings();
+        c.creativeFlight = creativeFlight;
         c.allowBreak = allowBreak;
         c.allowCobwebTraversal = allowCobwebTraversal;
         c.allowPlace = allowPlace;

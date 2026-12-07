@@ -69,6 +69,27 @@ tasks.register('coreCheck', JavaExec) {
     mainClass = 'CoreCheck'
 }
 
+tasks.named('jar') {
+    archiveClassifier = 'neoforge'
+    from('LICENSE')
+}
+
+tasks.register('apiJar', Jar) {
+    group = 'build'
+    description = 'Builds the compile-only API for NovaPath integrations.'
+    archiveClassifier = 'api'
+    from('LICENSE')
+    from(sourceSets.main.output) {
+        include 'dev/novapath/api/**'
+        include 'dev/novapath/core/Goal.class', 'dev/novapath/core/Path.class'
+        include 'dev/novapath/core/goals/**'
+    }
+}
+
+tasks.named('assemble') {
+    dependsOn tasks.named('apiJar')
+}
+
 tasks.named('check') {
     dependsOn tasks.named('coreCheck')
 }
@@ -77,6 +98,7 @@ publishing {
     publications {
         register('mavenJava', MavenPublication) {
             from components.java
+            artifact tasks.named("apiJar")
         }
     }
     repositories {
